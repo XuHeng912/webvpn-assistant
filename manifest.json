@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HFUT WebVPN Assistant",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "一键连接 HFUT WebVPN 并直达内网站点;凭证本地加密、会话快照持久化 + 后台保活,重启浏览器后免登录恢复。仅自动填写你自己的账号。",
   "minimum_chrome_version": "116",
   "icons": {

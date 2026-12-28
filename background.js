@@ -271,10 +271,11 @@ async function connect() {
           return { ok: true };
         }
       }
+      // snapshot did not work: server-side session expired
       await storageRemove([K.SNAP]);
     }
 
-    await setState("auto_login", "正在打开登录页并自动填写…");
+    await setState("auto_login", "快照已失效(服务端会话过期),正在重新登录…");
     const tab = await chrome.tabs.create({ url: WEBVPN_ENTRY, active: false });
     await storageSet({
       [K.ARMED]: { armed: true, at: Date.now(), tabId: tab.id },
@@ -522,7 +523,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 async function ensureKeepaliveAlarm() {
   try {
-    await chrome.alarms.create("hfut-keepalive", { periodInMinutes: 25 });
+    await chrome.alarms.create("hfut-keepalive", {
+      delayInMinutes: 1,
+      periodInMinutes: 25,
+    });
   } catch (_) {
     /* alarms unavailable in this browser */
   }
@@ -582,15 +586,36 @@ chrome.runtime.onInstalled.addListener(async () => {
 if (chrome.runtime.onStartup) {
   chrome.runtime.onStartup.addListener(async () => {
     await ensureKeepaliveAlarm();
-    const st = await getState();
-    if (st.status === "connected") {
-      await setState("connecting", "浏览器重启,正在校验会话…");
-      const probe = await probeLoginState();
-      if (probe.loggedIn) {
-        await setState("connected", "会话有效(重启后保持)");
-      } else {
-        await setState("idle", "会话待恢复,点按钮即可");
+    try {
+      const stored = await storageGet([K.SNAP]);
+      const snapBlob = stored[K.SNAP];
+      let snap = [];
+      try {
+        snap = snapBlob ? await decryptJson(snapBlob) : [];
+      } catch (_) {
+        snap = [];
       }
+      const probe1 = await probeLoginState();
+      if (probe1.loggedIn) {
+        await refreshSnapshot();
+        await setState("connected", "会话有效(重启后保持)");
+        return;
+      }
+      if (Array.isArray(snap) && snap.length) {
+        await restoreCookies(snap);
+        const probe2 = await probeLoginState();
+        if (probe2.loggedIn) {
+          await refreshSnapshot();
+          await setState("connected", "浏览器重启,会话已自动恢复(免登录)");
+        } else {
+          await storageRemove([K.SNAP]);
+          await setState("idle", "服务端会话已过期,点按钮将自动登录");
+        }
+      } else {
+        await setState("idle", "会话待恢复/登录,点按钮即可");
+      }
+    } catch (_) {
+      /* startup restore must never throw */
     }
   });
 }
