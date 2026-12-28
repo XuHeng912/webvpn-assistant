@@ -322,11 +322,17 @@ async function directOpen(msg) {
   return r;
 }
 
+/**
+ * 软断开(v1.2.2):只清除浏览器内的 WebVPN Cookie,停止使用会话;
+ * 加密快照保留,之后点"一键连接/直达"可直接恢复,无需重新登录。
+ * 彻底登出请使用"清除全部本地数据"(删快照 + 删凭据 + 清 Cookie)。
+ */
 async function disconnect() {
   await clearSiteCookies();
-  await storageRemove([K.SNAP, K.ARMED]);
+  await storageRemove([K.ARMED]);
+  // K.SNAP 保留:重连时恢复
   pendingDirectTarget = null;
-  await setState("idle", "已清除 WebVPN 会话 Cookie");
+  await setState("idle", "已断开(快照已保留,点按钮可一键恢复)");
   return { ok: true };
 }
 

@@ -35,7 +35,7 @@ function render(st) {
 
   const connected = st.status === "connected";
   const btn = $("toggleBtn");
-  btn.textContent = connected ? "断开连接" : "一键连接 WebVPN";
+  btn.textContent = connected ? "断开(保留快照)" : "一键连接 WebVPN";
   btn.classList.toggle("danger", connected);
   const busy = ["connecting", "restoring", "auto_login"].includes(st.status);
   btn.disabled = busy;
