@@ -1,11 +1,10 @@
 /**
- * HFUT WebVPN Assistant - background service worker (Manifest V3).
+ * HFUT WebVPN Assistant - background service worker (Manifest V3), v1.1.0.
  *
- * Responsibilities:
- *  - connect flow: probe session -> restore snapshot cookies -> auto login
- *  - credential encryption handoff (crypto in lib/crypto.js)
- *  - strict, whitelisted cookie snapshot / restore / clear (anti-pollution)
- *  - serve decrypted credentials ONLY to the armed login tab on HFUT hosts
+ * Flow:
+ *  - "一键连接": probe session -> restore snapshot cookies -> auto login
+ *  - "一键直达": build wengine proxy URL for an intranet target
+ *    (e.g. http://222.195.7.248:8080), ensure login, then open it.
  */
 import {
   encryptString,
@@ -14,6 +13,7 @@ import {
   decryptJson,
   wipeCryptoMaterial,
 } from "./lib/crypto.js";
+import { buildProxyUrl } from "./lib/wengine.js";
 
 const WEBVPN_ENTRY = "https://webvpn.hfut.edu.cn/";
 const COOKIE_DOMAINS = [
@@ -29,7 +29,11 @@ const K = {
   SNAP: "hfut.sessionSnapshot",
   ARMED: "hfut.autoLogin",
   STATUS: "hfut.status",
+  SITES: "hfut.sites",
 };
+
+/** Proxy URL waiting to be opened once login completes. */
+let pendingDirectTarget = null;
 
 // ---------- storage promise wrappers ----------
 
@@ -63,7 +67,7 @@ async function setState(status, detail) {
 }
 
 async function getState() {
-  const stored = await storageGet([K.USER, K.PASS]);
+  const stored = await storageGet([K.USER, K.PASS, K.SITES]);
   const hasCredentials = !!(stored[K.USER] && stored[K.PASS]);
   const snap = await sessionGet([K.STATUS]);
   const statusSnap = snap && snap[K.STATUS];
@@ -78,6 +82,7 @@ async function getState() {
     detail: statusSnap ? statusSnap.detail || "" : "",
     hasCredentials,
     username: stored[K.USER] || "",
+    sites: Array.isArray(stored[K.SITES]) ? stored[K.SITES] : [],
   };
 }
 
@@ -113,7 +118,6 @@ function cookieUrl(cookie) {
   return "https://" + host + (cookie.path || "/");
 }
 
-/** Capture login-related cookies of the whitelisted domains only. */
 async function captureCookies() {
   const found = [];
   for (const domain of COOKIE_DOMAINS) {
@@ -142,11 +146,6 @@ async function captureCookies() {
   return out;
 }
 
-/**
- * Restore snapshot cookies. Every cookie is validated against the HFUT
- * domain whitelist, and stale cookies of the same name are removed first
- * so no unexpected values can survive or get duplicated (anti-pollution).
- */
 async function restoreCookies(snap) {
   if (!Array.isArray(snap)) return;
   for (const c of snap) {
@@ -187,7 +186,6 @@ async function restoreCookies(snap) {
   }
 }
 
-/** Delete every whitelisted-domain cookie (used by "disconnect"). */
 async function clearSiteCookies() {
   for (const domain of COOKIE_DOMAINS) {
     const cookies = await chrome.cookies.getAll({ domain });
@@ -202,7 +200,7 @@ async function clearSiteCookies() {
   }
 }
 
-// ---------- connect / disconnect flows ----------
+// ---------- connect / direct flows ----------
 
 async function onConnected(detail, tabId) {
   const snap = await captureCookies();
@@ -211,6 +209,24 @@ async function onConnected(detail, tabId) {
     await storageSet({ [K.SNAP]: blob });
   }
   await storageRemove([K.ARMED]);
+
+  if (pendingDirectTarget) {
+    const url = pendingDirectTarget;
+    pendingDirectTarget = null;
+    await setState("connected", "已登录,正在打开目标站点…");
+    if (typeof tabId === "number") {
+      try {
+        await chrome.tabs.update(tabId, { url: url, active: true });
+      } catch (_) {
+        await chrome.tabs.create({ url: url, active: true });
+      }
+    } else {
+      await chrome.tabs.create({ url: url, active: true });
+    }
+    await setState("connected", detail || "目标站点已通过 WebVPN 打开");
+    return;
+  }
+
   await setState("connected", detail || "WebVPN 会话有效");
   if (typeof tabId === "number") {
     try {
@@ -225,6 +241,7 @@ async function connect() {
   try {
     const stored = await storageGet([K.USER, K.PASS]);
     if (!stored[K.USER] || !stored[K.PASS]) {
+      pendingDirectTarget = null;
       await setState("no_credentials", "请先在弹窗中保存账号凭据");
       return { ok: false };
     }
@@ -254,7 +271,6 @@ async function connect() {
           return { ok: true };
         }
       }
-      // stale snapshot: drop it entirely instead of keeping polluted data
       await storageRemove([K.SNAP]);
     }
 
@@ -265,14 +281,50 @@ async function connect() {
     });
     return { ok: true, autoLogin: true };
   } catch (e) {
+    pendingDirectTarget = null;
     await setState("error", String((e && e.message) || e));
     return { ok: false, error: String(e) };
   }
 }
 
+/**
+ * 一键直达: build the wengine proxy URL for an intranet target,
+ * make sure the WebVPN session is alive, then open the target.
+ */
+async function directOpen(msg) {
+  const target = String((msg && msg.target) || "").trim();
+  let proxyUrl;
+  try {
+    proxyUrl = await buildProxyUrl(target);
+  } catch (e) {
+    await setState("error", "目标地址无效:" + String((e && e.message) || e));
+    return { ok: false, error: "invalid_url" };
+  }
+
+  const stored = await storageGet([K.USER, K.PASS]);
+  if (!stored[K.USER] || !stored[K.PASS]) {
+    await setState("no_credentials", "请先保存账号凭据,再使用一键直达");
+    return { ok: false, error: "no_credentials" };
+  }
+
+  await setState("connecting", "正在检查 WebVPN 登录状态…");
+  const probe = await probeLoginState();
+  if (probe.loggedIn) {
+    await chrome.tabs.create({ url: proxyUrl, active: true });
+    await setState("connected", "目标站点已通过 WebVPN 打开");
+    return { ok: true };
+  }
+
+  pendingDirectTarget = proxyUrl;
+  const r = await connect();
+  if (r && r.ok === false) pendingDirectTarget = null;
+  return r;
+}
+
 async function disconnect() {
   await clearSiteCookies();
   await storageRemove([K.SNAP, K.ARMED]);
+  pendingDirectTarget = null;
   await setState("idle", "已清除 WebVPN 会话 Cookie");
   return { ok: true };
 }
@@ -280,7 +332,8 @@ async function disconnect() {
 async function clearAllData() {
   await clearSiteCookies();
   await wipeCryptoMaterial();
-  await storageRemove([K.SNAP, K.ARMED]);
+  await storageRemove([K.SNAP, K.ARMED, K.SITES]);
+  pendingDirectTarget = null;
   await setState("no_credentials", "所有本地数据已清除");
   return { ok: true };
 }
@@ -299,12 +352,6 @@ async function saveCredentials(msg) {
   return { ok: true };
 }
 
-/**
- * Serve decrypted credentials ONLY when both checks pass:
- *  1. the asking tab is exactly the tab armed by "connect"
- *  2. the asking document is on a whitelisted HTTPS HFUT host
- * Credentials never touch disk in plaintext.
- */
 async function handleGetCredentials(sender) {
   const stored = await storageGet([K.ARMED, K.USER, K.PASS]);
   const armed = stored[K.ARMED];
@@ -342,6 +389,7 @@ async function handleLoginSuccess(sender) {
 }
 
 async function handleLoginFailed(msg, sender) {
+  pendingDirectTarget = null;
   await storageRemove([K.ARMED]);
   const reasonMap = {
     form_not_found: "未能识别登录表单,学校页面结构可能已变化",
@@ -353,7 +401,6 @@ async function handleLoginFailed(msg, sender) {
     reasonMap[(msg && msg.reason) || ""] ||
     "自动登录未成功,账号或密码可能不正确";
   await setState("login_failed", detail);
-  // Bring the login tab to the front so the user can log in manually.
   const tabId = sender && sender.tab && sender.tab.id;
   if (typeof tabId === "number") {
     try {
@@ -362,6 +409,34 @@ async function handleLoginFailed(msg, sender) {
       /* ignore */
     }
   }
+}
+
+async function addSite(msg) {
+  const url = String((msg && msg.url) || "").trim();
+  const name = String((msg && msg.name) || "").trim().slice(0, 24);
+  try {
+    await buildProxyUrl(url);
+  } catch (_) {
+    return { ok: false, error: "invalid_url" };
+  }
+  const stored = await storageGet([K.SITES]);
+  const sites = Array.isArray(stored[K.SITES]) ? stored[K.SITES] : [];
+  if (sites.some((s) => s && s.url === url)) {
+    return { ok: false, error: "duplicate" };
+  }
+  sites.push({ name: name || url, url: url });
+  await storageSet({ [K.SITES]: sites.slice(0, 20) });
+  return { ok: true };
+}
+
+async function removeSite(msg) {
+  const url = String((msg && msg.url) || "");
+  const stored = await storageGet([K.SITES]);
+  const sites = (Array.isArray(stored[K.SITES]) ? stored[K.SITES] : []).filter(
+    (s) => s && s.url !== url
+  );
+  await storageSet({ [K.SITES]: sites });
+  return { ok: true };
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -382,6 +457,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         case "CLEAR_ALL_DATA":
           sendResponse(await clearAllData());
+          break;
+        case "DIRECT_OPEN":
+          sendResponse(await directOpen(msg));
+          break;
+        case "ADD_SITE":
+          sendResponse(await addSite(msg));
+          break;
+        case "REMOVE_SITE":
+          sendResponse(await removeSite(msg));
           break;
         case "GET_CREDENTIALS":
           sendResponse(await handleGetCredentials(sender));
@@ -405,10 +489,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ error: String((e && e.message) || e) });
     }
   })();
-  return true; // keep channel open for the async response
+  return true;
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
   const st = await getState();
-  await setState(st.status, "已安装/更新,欢迎使用 HFUT WebVPN Assistant");
+  await setState(st.status, "已安装/更新到 v1.1.0(支持一键直达内网站点)");
 });

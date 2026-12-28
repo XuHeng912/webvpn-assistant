@@ -8,8 +8,27 @@
 <body>
   <header>
     <div class="logo">HFUT WebVPN</div>
-    <div class="version">v1.0.0</div>
+    <div class="version">v1.1.0</div>
   </header>
+
+  <section class="direct-section">
+    <label class="direct-label">一键直达内网站点</label>
+    <div class="direct-row">
+      <input id="directInput" type="text" spellcheck="false"
+             placeholder="如 222.195.7.248:8080 或 http://jwc.hfut.edu.cn" />
+      <button id="directBtn" class="go-btn" title="登录并直达">直达</button>
+    </div>
+    <div class="hint">自动登录 WebVPN 后按网瑞达规则代理打开该地址</div>
+  </section>
+
+  <section class="sites-section" id="sitesSection">
+    <div class="cred-title">
+      <span>常用站点</span>
+      <button id="saveSiteBtn" class="link-btn" hidden>保存当前输入</button>
+    </div>
+    <div id="siteList" class="site-list"></div>
+    <div id="siteEmpty" class="cred-summary">暂无常用站点,输入地址后点"保存当前输入"</div>
+  </section>
 
   <section class="status-card" id="statusCard">
     <div class="status-dot" id="statusDot"></div>
@@ -19,7 +38,7 @@
     </div>
   </section>
 
-  <button class="primary-btn" id="toggleBtn">一键连接</button>
+  <button class="primary-btn" id="toggleBtn">一键连接 WebVPN</button>
 
   <section class="cred-section">
     <div class="cred-title">
