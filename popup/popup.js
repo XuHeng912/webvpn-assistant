@@ -41,6 +41,43 @@ function render(st) {
   btn.disabled = busy;
   $("directBtn").disabled = busy;
 
+  // school selector
+  const sel = $("schoolSelect");
+  if (sel && Array.isArray(st.schools)) {
+    const current = st.school ? st.school.id : "";
+    if (sel.dataset.built !== "1" || sel.dataset.value !== current) {
+      sel.innerHTML = "";
+      for (const s of st.schools) {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = s.name;
+        if (s.id === current) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.dataset.built = "1";
+      sel.dataset.value = current;
+    }
+  }
+  // session countdown (estimate)
+  const cd = $("countdown");
+  if (cd) {
+    if (st.status === "connected" && typeof st.sessionRemainingMs === "number") {
+      const ms = st.sessionRemainingMs;
+      cd.hidden = false;
+      if (ms <= 0) {
+        cd.textContent = "会话可能已过期,建议重新连接";
+        cd.classList.add("expired");
+      } else {
+        const h = Math.floor(ms / 3600000);
+        const m = Math.floor((ms % 3600000) / 60000);
+        cd.textContent =
+          "预计会话剩余 " + (h > 0 ? h + " 小时 " : "") + m + " 分钟(估算)";
+        cd.classList.remove("expired");
+      }
+    } else {
+      cd.hidden = true;
+    }
+  }
   $("credSummary").textContent = st.hasCredentials
     ? "已保存:" + (st.username || "(未命名)") + "(AES-256-GCM 加密)"
     : "尚未保存凭据";
@@ -85,6 +122,37 @@ async function refresh() {
   const st = await sendMsg({ type: "GET_STATE" });
   render(st);
 }
+
+$("schoolSelect").addEventListener("change", async () => {
+  const sel = $("schoolSelect");
+  const id = sel.value;
+  let customDomain = null;
+  if (id === "custom") {
+    customDomain = window.prompt(
+      "输入你学校的 WebVPN 域名(仅支持 .edu.cn):\n例如 webvpn.xxx.edu.cn",
+      ""
+    );
+    if (customDomain === null) {
+      refresh();
+      return;
+    }
+  }
+  const resp = await sendMsg({
+    type: "SET_SCHOOL",
+    schoolId: id,
+    customDomain: customDomain,
+  });
+  if (!resp || !resp.ok) {
+    $("schoolHint").textContent =
+      "切换失败:" + ((resp && resp.error) || "未知错误");
+    if (resp && resp.error === "invalid_school") {
+      $("schoolHint").textContent = "域名无效,请检查格式(如 webvpn.xxx.edu.cn)";
+    }
+  } else {
+    $("schoolHint").textContent = "已切换,请确认凭据后连接";
+  }
+  refresh();
+});
 
 $("directBtn").addEventListener("click", async () => {
   const target = $("directInput").value.trim();

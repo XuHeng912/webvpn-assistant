@@ -18,7 +18,9 @@
   const ARMED_TTL_MS = 10 * 60 * 1000;
   const MANUAL_TTL_MS = 10 * 60 * 1000;
   const RETRY_GUARD_MS = 60 * 1000;
-  const WEBVPN_HOST = "webvpn.hfut.edu.cn";
+  const WEBVPN_HOST =
+    (window.__CAMPUS_WEBVPN_SCHOOL && window.__CAMPUS_WEBVPN_SCHOOL.webvpnHost) ||
+    "webvpn.hfut.edu.cn";
 
   const storageGet = (keys) =>
     new Promise((res) => chrome.storage.local.get(keys, (r) => res(r)));

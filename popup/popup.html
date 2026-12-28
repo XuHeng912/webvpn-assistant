@@ -8,8 +8,14 @@
 <body>
   <header>
     <div class="logo">HFUT WebVPN</div>
-    <div class="version">v1.0.0</div>
+    <div class="version">v1.1.0</div>
   </header>
+
+  <section class="school-section">
+    <label class="direct-label">学校(网瑞达 WebVPN)</label>
+    <select id="schoolSelect" class="school-select"></select>
+    <div class="hint" id="schoolHint">切换学校会清除会话数据,凭据需自行更新</div>
+  </section>
 
   <section class="direct-section">
     <label class="direct-label">一键直达内网站点</label>
@@ -35,6 +41,7 @@
     <div class="status-body">
       <div class="status-text" id="statusText">读取状态中…</div>
       <div class="status-sub" id="statusSub"></div>
+      <div class="countdown" id="countdown" hidden></div>
     </div>
   </section>
 
