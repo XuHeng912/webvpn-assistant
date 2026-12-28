@@ -14,6 +14,7 @@ const STATUS_META = {
   auto_login: ["busy", "自动登录中…", "正在后台自动填写并提交登录表单"],
   connected: ["ok", "已连接", "WebVPN 会话有效,可直接访问校内站点"],
   login_failed: ["err", "自动登录失败", "凭据可能已失效,请点击「修改」更新后再试"],
+  manual_required: ["warn", "需要输入验证码", "已自动填好账号密码,请在打开的登录页输入验证码并登录"],
   error: ["err", "出错了", ""],
 };
 

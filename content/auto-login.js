@@ -1,18 +1,22 @@
 /**
- * HFUT WebVPN Assistant - content script.
+ * HFUT WebVPN Assistant - content script, v1.1.1.
  *
- * Runs only on whitelisted HFUT hosts (see manifest.json). When the
- * background worker has "armed" an auto-login, it detects the login form,
- * requests the decrypted credentials from the service worker (in-memory
- * only), fills the form and submits it. One attempt per session, to avoid
- * retry loops on wrong credentials.
+ * Runs only on whitelisted HFUT hosts. When the background worker has
+ * "armed" an auto-login:
+ *  - no captcha  -> fill username/password and submit automatically
+ *  - captcha hit -> fill username/password ONLY, bring the tab to the
+ *    front and let the user finish the captcha; the extension keeps the
+ *    session snapshot flow afterwards (LOGIN_SUCCESS is still reported
+ *    after the redirect).
  */
 (() => {
   "use strict";
 
   const ARMED_KEY = "hfut.autoLogin";
   const SUBMIT_KEY = "hfutAutoLoginSubmittedAt";
-  const ARMED_TTL_MS = 5 * 60 * 1000;
+  const MANUAL_KEY = "hfutAutoLoginManualAt";
+  const ARMED_TTL_MS = 10 * 60 * 1000;
+  const MANUAL_TTL_MS = 10 * 60 * 1000;
   const RETRY_GUARD_MS = 60 * 1000;
   const WEBVPN_HOST = "webvpn.hfut.edu.cn";
 
@@ -65,6 +69,39 @@
       )
     );
     return byHint || textInputs[textInputs.length - 1] || null;
+  }
+
+  // ---------- captcha detection (conservative) ----------
+
+  const CAPTCHA_FIELD_RE =
+    /(captcha|verifycode|verify[-_]?code|vcode|yzm|yanzhengma|checkcode|randcode|seccode|validation[-_]?code)/i;
+
+  function detectCaptcha() {
+    // 1) a visible input whose identifiers look like a captcha field
+    const inputHit = Array.from(document.querySelectorAll("input")).find(
+      (el) =>
+        isVisible(el) &&
+        CAPTCHA_FIELD_RE.test(
+          [el.id, el.name, el.placeholder, el.className].join(" ")
+        )
+    );
+    if (inputHit) return true;
+
+    // 2) a captcha-looking image or canvas
+    const imgHit = Array.from(
+      document.querySelectorAll("img, canvas")
+    ).find((el) =>
+      CAPTCHA_FIELD_RE.test(
+        [el.id, el.className, el.src, el.alt, el.title].join(" ")
+      )
+    );
+    if (imgHit) return true;
+
+    // 3) third-party slider widgets (geetest / tencent / netease yidun)
+    const html = document.documentElement.innerHTML || "";
+    if (/(geetest|tcaptcha|dun\.163\.com|gt\.js)/i.test(html)) return true;
+
+    return false;
   }
 
   // ---------- filling (framework-safe) ----------
@@ -147,26 +184,51 @@
     if (!armed || armed.armed !== true) return;
     if (Date.now() - (armed.at || 0) > ARMED_TTL_MS) return;
 
-    const submittedAt = Number(sessionStorage.getItem(SUBMIT_KEY) || 0);
-    if (Date.now() - submittedAt < RETRY_GUARD_MS) return;
-
     const pwd = findPasswordInput();
-    if (pwd) {
-      const cred = await sendMsg({ type: "GET_CREDENTIALS" });
-      if (!cred || cred.error || !cred.username || !cred.password) {
-        await reportFailure((cred && cred.error) || "no_credentials");
-        return;
+
+    if (!pwd) {
+      // No login form on a webvpn page -> treat as logged in. This also
+      // completes the flow after the user finished a captcha manually.
+      if (location.hostname === WEBVPN_HOST) {
+        await storageRemove([ARMED_KEY]);
+        await sendMsg({ type: "LOGIN_SUCCESS", url: location.href });
       }
-      const ok = await fillAndSubmit(cred);
-      if (ok) await sendMsg({ type: "AUTO_LOGIN_SUBMITTED" });
       return;
     }
 
-    // No login form on a webvpn page -> treat as logged in.
-    if (location.hostname === WEBVPN_HOST) {
-      await storageRemove([ARMED_KEY]);
-      await sendMsg({ type: "LOGIN_SUCCESS", url: location.href });
+    // Credentials already filled, waiting for the user's captcha: do not
+    // refill, do not report success, just wait.
+    const manualAt = Number(sessionStorage.getItem(MANUAL_KEY) || 0);
+    if (Date.now() - manualAt < MANUAL_TTL_MS) return;
+
+    const submittedAt = Number(sessionStorage.getItem(SUBMIT_KEY) || 0);
+    if (Date.now() - submittedAt < RETRY_GUARD_MS) return;
+
+    const cred = await sendMsg({ type: "GET_CREDENTIALS" });
+    if (!cred || cred.error || !cred.username || !cred.password) {
+      await reportFailure((cred && cred.error) || "no_credentials");
+      return;
     }
+
+    if (detectCaptcha()) {
+      // Semi-automatic: fill credentials, skip submitting (a blind submit
+      // would just fail or lock the account), let the user finish.
+      const user = findUsernameInput(pwd);
+      if (!user) {
+        await reportFailure("form_not_found");
+        return;
+      }
+      setNativeValue(user, cred.username);
+      flash(user);
+      setNativeValue(pwd, cred.password);
+      flash(pwd);
+      sessionStorage.setItem(MANUAL_KEY, String(Date.now()));
+      await sendMsg({ type: "AUTO_LOGIN_NEED_MANUAL" });
+      return;
+    }
+
+    const ok = await fillAndSubmit(cred);
+    if (ok) await sendMsg({ type: "AUTO_LOGIN_SUBMITTED" });
   }
 
   // SPA pages may render the form after load.

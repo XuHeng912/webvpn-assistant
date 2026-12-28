@@ -388,6 +388,21 @@ async function handleLoginSuccess(sender) {
   await onConnected("登录成功,会话 Cookie 已加密快照", tabId);
 }
 
+async function handleNeedManual(sender) {
+  await setState(
+    "manual_required",
+    "登录页含验证码:已自动填好账号密码,请输入验证码并点击登录"
+  );
+  const tabId = sender && sender.tab && sender.tab.id;
+  if (typeof tabId === "number") {
+    try {
+      await chrome.tabs.update(tabId, { active: true });
+    } catch (_) {
+      /* ignore */
+    }
+  }
+}
+
 async function handleLoginFailed(msg, sender) {
   pendingDirectTarget = null;
   await storageRemove([K.ARMED]);
@@ -469,6 +484,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         case "GET_CREDENTIALS":
           sendResponse(await handleGetCredentials(sender));
+          break;
+        case "AUTO_LOGIN_NEED_MANUAL":
+          await handleNeedManual(sender);
+          sendResponse({ ok: true });
           break;
         case "AUTO_LOGIN_SUBMITTED":
           await setState("auto_login", "已提交登录表单,等待跳转…");
