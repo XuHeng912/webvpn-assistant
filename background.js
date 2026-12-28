@@ -511,7 +511,87 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// ---------- session keepalive (v1.2.0) ----------
+//
+// Chrome alarms wake the dormant service worker every 25 minutes:
+//  - session alive  -> refresh the encrypted cookie snapshot
+//  - session dead   -> silently restore the snapshot (no tabs, no login
+//                      page). If the server session is truly expired the
+//                      snapshot is dropped and the next button press
+//                      triggers the auto-login flow.
+
+async function ensureKeepaliveAlarm() {
+  try {
+    await chrome.alarms.create("hfut-keepalive", { periodInMinutes: 25 });
+  } catch (_) {
+    /* alarms unavailable in this browser */
+  }
+}
+
+async function refreshSnapshot() {
+  const snap = await captureCookies();
+  if (snap.length) {
+    const blob = await encryptJson(snap);
+    await storageSet({ [K.SNAP]: blob });
+  }
+}
+
+if (chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (!alarm || alarm.name !== "hfut-keepalive") return;
+    (async () => {
+      try {
+        const probe = await probeLoginState();
+        if (probe.loggedIn) {
+          await refreshSnapshot();
+          await setState("connected", "会话保活中(快照已自动刷新)");
+          return;
+        }
+        const snapStored = await storageGet([K.SNAP]);
+        const snapBlob = snapStored[K.SNAP];
+        if (!snapBlob) return;
+        let snap = [];
+        try {
+          snap = await decryptJson(snapBlob);
+        } catch (_) {
+          snap = [];
+        }
+        if (!Array.isArray(snap) || !snap.length) return;
+        await restoreCookies(snap);
+        const probe2 = await probeLoginState();
+        if (probe2.loggedIn) {
+          await refreshSnapshot();
+          await setState("connected", "WebVPN 会话已后台自动恢复");
+        } else {
+          await storageRemove([K.SNAP]);
+          await setState("idle", "服务端会话已过期,点按钮将自动登录");
+        }
+      } catch (_) {
+        /* keepalive must never throw */
+      }
+    })();
+  });
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   const st = await getState();
-  await setState(st.status, "已安装/更新到 v1.1.0(支持一键直达内网站点)");
+  await setState(st.status, "已安装/更新到 v1.2.0(会话保活 + 重启后台恢复)");
+  await ensureKeepaliveAlarm();
 });
+
+if (chrome.runtime.onStartup) {
+  chrome.runtime.onStartup.addListener(async () => {
+    await ensureKeepaliveAlarm();
+    const st = await getState();
+    if (st.status === "connected") {
+      await setState("connecting", "浏览器重启,正在校验会话…");
+      const probe = await probeLoginState();
+      if (probe.loggedIn) {
+        await setState("connected", "会话有效(重启后保持)");
+      } else {
+        await setState("idle", "会话待恢复,点按钮即可");
+      }
+    }
+  });
+}
+
