@@ -585,7 +585,7 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
 
 chrome.runtime.onInstalled.addListener(async () => {
   const st = await getState();
-  await setState(st.status, "已安装/更新到 v1.2.0(会话保活 + 重启后台恢复)");
+  await setState(st.status, "已安装/更新到 v1.0.0(会话保活 + 重启后台恢复)");
   await ensureKeepaliveAlarm();
 });
 
