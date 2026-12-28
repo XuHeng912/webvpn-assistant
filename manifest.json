@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "HFUT WebVPN Assistant",
+  "version": "1.0.0",
+  "description": "一键连接合肥工业大学 WebVPN:自动登录、凭证本地加密保存、会话 Cookie 精确恢复。仅自动填写你自己的账号。",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "HFUT WebVPN Assistant",
+    "default_popup": "popup/popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "cookies",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://webvpn.hfut.edu.cn/*",
+    "https://ids.hfut.edu.cn/*",
+    "https://authserver.hfut.edu.cn/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://webvpn.hfut.edu.cn/*",
+        "https://ids.hfut.edu.cn/*",
+        "https://authserver.hfut.edu.cn/*"
+      ],
+      "js": [
+        "content/auto-login.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

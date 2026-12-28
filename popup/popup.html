@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>HFUT WebVPN Assistant</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">HFUT WebVPN</div>
+    <div class="version">v1.0.0</div>
+  </header>
+
+  <section class="status-card" id="statusCard">
+    <div class="status-dot" id="statusDot"></div>
+    <div class="status-body">
+      <div class="status-text" id="statusText">读取状态中…</div>
+      <div class="status-sub" id="statusSub"></div>
+    </div>
+  </section>
+
+  <button class="primary-btn" id="toggleBtn">一键连接</button>
+
+  <section class="cred-section">
+    <div class="cred-title">
+      <span>账号凭据(本地加密存储)</span>
+      <button id="credToggle" class="link-btn" hidden>修改</button>
+    </div>
+    <form id="credForm" hidden>
+      <label>
+        <span>学号 / 工号</span>
+        <input id="username" type="text" autocomplete="off" spellcheck="false" maxlength="64" required />
+      </label>
+      <label>
+        <span>信息门户密码</span>
+        <input id="password" type="password" autocomplete="new-password" maxlength="128" required />
+      </label>
+      <button type="submit" class="save-btn">保存(仅存本机浏览器)</button>
+      <div class="hint">保存后密码以 AES-256-GCM 加密,永不上传。</div>
+    </form>
+    <div id="credSummary" class="cred-summary">尚未保存凭据</div>
+  </section>
+
+  <section class="tools">
+    <button id="openWebvpnBtn" class="tool-btn">打开 WebVPN 首页</button>
+    <button id="clearBtn" class="tool-btn danger">清除全部本地数据</button>
+  </section>
+
+  <footer>数据仅保存在本机浏览器,不上传任何服务器。</footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
